@@ -1,0 +1,353 @@
+import { useState, useEffect, useRef } from "react";
+import io from "socket.io-client";
+import { 
+  FaVideo, 
+  FaCopy, 
+  FaBrain, 
+  FaMicrophone, 
+  FaExternalLinkAlt, 
+  FaBolt, 
+  FaPhoneSlash, 
+  FaClipboardList, 
+  FaExclamationTriangle 
+} from "react-icons/fa";
+import { useAuth } from "../../context/AuthContext";
+
+const socket = io("http://localhost:5000");
+
+function AssociateDashboard() {
+  const { user } = useAuth();
+  const [meetLink, setMeetLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [transcripts, setTranscripts] = useState([]);
+  const [aiSuggestion, setAiSuggestion] = useState(null);
+  const [isListening, setIsListening] = useState(false);
+
+  // Post-Call Summary Modal States
+  const [callEnded, setCallEnded] = useState(false);
+  const [callSummary, setCallSummary] = useState("");
+
+  const recognitionRef = useRef(null);
+  const isListeningRef = useRef(false);
+
+  // Fixed Session ID for seamless socket communication
+  const sessionId = `session-${user?.id || user?._id || "default-session"}`;
+
+  useEffect(() => {
+    isListeningRef.current = isListening;
+  }, [isListening]);
+
+  const handleGenerateMeet = () => {
+    const validMeet = "https://meet.google.com/new";
+    setMeetLink(validMeet);
+  };
+
+  useEffect(() => {
+    // Join Socket Room
+    socket.emit("join-room", {
+      userId: user?.id || user?._id || "agent-1",
+      role: user?.role || "associate",
+      sessionId,
+    });
+
+    // Speech Recognition Setup
+    if ("webkitSpeechRecognition" in window || "SpeechRecognition" in window) {
+      const SpeechRecognitionClass = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const speechObj = new SpeechRecognitionClass();
+      speechObj.continuous = true;
+      speechObj.interimResults = false;
+      speechObj.lang = "en-US";
+
+      speechObj.onresult = (e) => {
+        const spokenText = e.results[e.results.length - 1][0].transcript;
+
+        // Send to Backend Engine
+        socket.emit("send-transcript", {
+          sessionId,
+          agentId: user?.id || user?._id || "agent-1",
+          agentName: user?.name || "Associate",
+          sender: "Client/Agent",
+          text: spokenText,
+        });
+
+        setTranscripts((prev) => [
+          ...prev,
+          { sender: "Live Audio", text: spokenText, time: new Date().toLocaleTimeString() },
+        ]);
+      };
+
+      speechObj.onend = () => {
+        if (isListeningRef.current) {
+          try {
+            speechObj.start();
+          } catch {
+            // Keep active
+          }
+        }
+      };
+
+      recognitionRef.current = speechObj;
+    }
+
+    // 💡 Catch Real-Time Gemini AI Copilot Suggestions
+    const handleAiSuggestion = (data) => {
+      console.log("🤖 Gemini AI Copilot Received:", data);
+      if (data) {
+        setAiSuggestion(data);
+      }
+    };
+
+    // 📌 Catch Post-Call Summary Event
+    const handleCallEnded = (data) => {
+      setCallEnded(true);
+      setCallSummary(data.callSummary || "No summary generated.");
+      setIsListening(false);
+      isListeningRef.current = false;
+      if (recognitionRef.current) recognitionRef.current.stop();
+    };
+
+    socket.on("ai-copilot-suggestion", handleAiSuggestion);
+    socket.on("call-ended", handleCallEnded);
+
+    return () => {
+      socket.off("ai-copilot-suggestion", handleAiSuggestion);
+      socket.off("call-ended", handleCallEnded);
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+    };
+  }, [sessionId, user]);
+
+  const toggleMic = () => {
+    if (!recognitionRef.current) return;
+
+    if (isListening) {
+      isListeningRef.current = false;
+      recognitionRef.current.stop();
+      setIsListening(false);
+    } else {
+      isListeningRef.current = true;
+      try {
+        recognitionRef.current.start();
+        setIsListening(true);
+      } catch {
+        setIsListening(true);
+      }
+    }
+  };
+
+  // Action Button Click Handler
+  const handleActionButtonClick = (actionName) => {
+    alert(`⚡ Executing Agentic Action: [${actionName}] successfully!`);
+  };
+
+  // End Call & Trigger AI Summary
+  const handleEndCall = () => {
+    socket.emit("end-call", { sessionId });
+  };
+
+  const isHighRisk = aiSuggestion?.riskScore?.includes("High");
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white p-4 md:p-6 space-y-6">
+      {/* Header & Google Meet Tool */}
+      <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-wrap justify-between items-center gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-cyan-400">Associate Workspace</h1>
+          <p className="text-xs text-slate-400 mt-1">Real-time Call Processing & Gemini Agentic AI Sync</p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {!meetLink ? (
+            <button
+              onClick={handleGenerateMeet}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg"
+            >
+              <FaVideo /> Create Google Meet Link
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 p-1.5 rounded-xl">
+              <span className="text-xs font-mono text-cyan-400 px-2">https://meet.google.com/new</span>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(meetLink);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                className="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1"
+              >
+                <FaCopy /> {copied ? "Copied!" : "Copy"}
+              </button>
+              <a
+                href={meetLink}
+                target="_blank"
+                rel="noreferrer"
+                className="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1"
+              >
+                <FaExternalLinkAlt /> Join Meet
+              </a>
+            </div>
+          )}
+
+          <button
+            onClick={toggleMic}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              isListening ? "bg-red-600 animate-pulse text-white" : "bg-cyan-600 hover:bg-cyan-500 text-white"
+            }`}
+          >
+            <FaMicrophone /> {isListening ? "Listening Audio..." : "Connect Mic to AI"}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        {/* Live Audio Transcript Stream */}
+        <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between">
+          <div>
+            <div className="flex justify-between items-center mb-3">
+              <h3 className="text-xs font-mono text-slate-400 uppercase tracking-wider">Live Stream Transcript</h3>
+              <button
+                onClick={handleEndCall}
+                className="bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow"
+              >
+                <FaPhoneSlash /> End Call & Summarize
+              </button>
+            </div>
+
+            <div className="h-[420px] overflow-y-auto space-y-3 p-3 bg-slate-950 rounded-xl border border-slate-800">
+              {transcripts.length === 0 && (
+                <div className="flex flex-col items-center justify-center h-full text-slate-500 text-xs gap-2">
+                  <FaMicrophone className="text-3xl text-slate-700" />
+                  <p>Click "Connect Mic to AI" and start speaking in English...</p>
+                </div>
+              )}
+              {transcripts.map((t, idx) => (
+                <div key={idx} className="p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs">
+                  <span className="text-[10px] text-cyan-400 font-mono">{t.sender} • {t.time}</span>
+                  <p className="text-slate-200 mt-1 leading-relaxed">{t.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Gemini AI Copilot Panel */}
+        <div className={`bg-slate-900 border rounded-2xl p-5 shadow-xl transition-all duration-300 ${
+          isHighRisk 
+            ? "border-red-500 shadow-red-500/20 shadow-2xl ring-2 ring-red-500/30" 
+            : "border-slate-800"
+        }`}>
+          <div className="flex justify-between items-center mb-4 border-b border-slate-800 pb-3">
+            <h3 className="text-xs font-mono text-cyan-400 uppercase flex items-center gap-2 tracking-wider">
+              <FaBrain className="text-sm" /> Gemini Agentic Copilot
+            </h3>
+            {aiSuggestion && (
+              <span className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border flex items-center gap-1 ${
+                isHighRisk 
+                  ? "bg-red-500/20 text-red-400 border-red-500/50 animate-pulse" 
+                  : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+              }`}>
+                {isHighRisk ? <><FaExclamationTriangle /> HIGH RISK ALERT</> : "✓ LOW RISK"}
+              </span>
+            )}
+          </div>
+
+          {aiSuggestion ? (
+            <div className="space-y-3 text-xs">
+              {/* Sentiment & Risk Grid */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                  <span className="text-[10px] text-slate-400 block font-mono mb-1">SENTIMENT</span>
+                  <span className="font-bold text-sm text-cyan-200">
+                    {aiSuggestion.sentiment || "😐 Neutral"}
+                  </span>
+                </div>
+
+                <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                  <span className="text-[10px] text-slate-400 block font-mono mb-1">RISK LEVEL</span>
+                  <span className={`font-bold text-sm ${isHighRisk ? "text-red-400" : "text-emerald-400"}`}>
+                    {aiSuggestion.riskScore || "Low (20%)"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Customer Intent */}
+              <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                <span className="text-[10px] text-slate-400 block font-mono mb-1">CUSTOMER INTENT</span>
+                <p className="text-slate-200 mt-0.5 leading-relaxed font-semibold">{aiSuggestion.intent}</p>
+              </div>
+
+              {/* Suggested Response */}
+              <div className="p-3.5 bg-cyan-950/40 border border-cyan-800/50 rounded-xl space-y-1">
+                <span className="text-[10px] text-cyan-400 font-mono font-bold block uppercase tracking-wider">
+                  💡 SUGGESTED SMART RESPONSE
+                </span>
+                <p className="text-cyan-100 font-medium leading-relaxed italic">
+                  "{aiSuggestion.suggestedReply}"
+                </p>
+              </div>
+
+              {/* Dynamic Agentic Action Button */}
+              {aiSuggestion.actionButton && (
+                <button
+                  onClick={() => handleActionButtonClick(aiSuggestion.actionButton)}
+                  className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition flex items-center justify-center gap-2 shadow-lg ${
+                    isHighRisk
+                      ? "bg-red-600 hover:bg-red-500 text-white shadow-red-600/30"
+                      : "bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30"
+                  }`}
+                >
+                  <FaBolt /> {aiSuggestion.actionButton}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center h-[360px] text-slate-500 text-xs gap-3 text-center">
+              <FaBrain className="text-4xl text-slate-800 animate-pulse" />
+              <p className="max-w-[200px]">Connect microphone & speak to generate real-time AI suggestions, sentiment & risk scores...</p>
+            </div>
+          )}
+        </div>
+
+      </div>
+
+      {/* 📌 POST-CALL SUMMARY MODAL POPUP */}
+      {callEnded && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+            <div className="flex items-center gap-2 text-emerald-400 border-b border-slate-800 pb-3">
+              <FaClipboardList className="text-xl" />
+              <h3 className="font-bold text-base">AI Post-Call Summary (Saved to CRM)</h3>
+            </div>
+
+            <p className="text-slate-300 text-xs leading-relaxed bg-slate-950 p-4 rounded-xl border border-slate-800">
+              {callSummary}
+            </p>
+
+            <div className="flex gap-3 pt-2">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(callSummary);
+                  alert("Summary copied to clipboard!");
+                }}
+                className="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
+              >
+                <FaCopy /> Copy Summary
+              </button>
+              <button
+                onClick={() => setCallEnded(false)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 py-2.5 rounded-xl text-xs font-bold transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default AssociateDashboard;
