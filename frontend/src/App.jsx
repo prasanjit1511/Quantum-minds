@@ -11,6 +11,7 @@ import AssociateDashboard from "./pages/associate/AssociateDashboard";
 
 import Analytics from "./pages/Analytics";
 import Supervisor from "./pages/Supervisor";
+import Associates from "./pages/Associates"; // ✅ FIXED: Correct relative import path
 import Assistant from "./pages/Assistant";
 import Profile from "./pages/Profile";
 import Settings from "./pages/Settings";
@@ -56,7 +57,7 @@ function App() {
       >
         <Route path="/supervisor/dashboard" element={<SupervisorDashboard />} />
         <Route path="/supervisor/analytics" element={<Analytics />} />
-        <Route path="/supervisor/associates" element={<SupervisorDashboard />} />
+        <Route path="/supervisor/associates" element={<Associates />} />
         <Route path="/supervisor/assistant" element={<Assistant />} />
         <Route path="/supervisor/transcripts" element={<Transcripts />} />
         <Route path="/supervisor/profile" element={<Profile />} />

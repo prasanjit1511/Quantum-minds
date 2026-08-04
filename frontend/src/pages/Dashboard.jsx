@@ -20,6 +20,7 @@ import RecentActivity from "../components/RecentActivity";
 import LiveClock from "../components/LiveClock";
 import VoiceAnimation from "../components/VoiceAnimation";
 import SettingsPanel from "../components/SettingsPanel";
+import CallHistoryExport from "../components/CallHistoryExport";
 
 const socket = io("http://localhost:5000");
 
@@ -97,6 +98,9 @@ function Dashboard() {
 
       {/* KPI Cards */}
       <AnalyticsCards />
+
+      {/* Call History Export (CRM CSV Download) */}
+      <CallHistoryExport />
 
       {/* Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

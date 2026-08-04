@@ -30,8 +30,8 @@ function AssociateDashboard() {
   const recognitionRef = useRef(null);
   const isListeningRef = useRef(false);
 
-  // Fixed Session ID for seamless socket communication
-  const sessionId = `session-${user?.id || user?._id || "default-session"}`;
+  // Unique Dynamic Session ID Tied to Logged In Associate
+  const sessionId = `session-${user?.id || user?._id || user?.name?.toLowerCase().replace(/\s+/g, '-') || "agent-1"}`;
 
   useEffect(() => {
     isListeningRef.current = isListening;
@@ -91,7 +91,6 @@ function AssociateDashboard() {
 
     // 💡 Catch Real-Time Gemini AI Copilot Suggestions
     const handleAiSuggestion = (data) => {
-      console.log("🤖 Gemini AI Copilot Received:", data);
       if (data) {
         setAiSuggestion(data);
       }
@@ -100,10 +99,16 @@ function AssociateDashboard() {
     // 📌 Catch Post-Call Summary Event
     const handleCallEnded = (data) => {
       setCallEnded(true);
-      setCallSummary(data.callSummary || "No summary generated.");
+      setCallSummary(data.callSummary || "Summary generated and call logged to supervisor CRM.");
       setIsListening(false);
       isListeningRef.current = false;
-      if (recognitionRef.current) recognitionRef.current.stop();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch (err) {
+          console.log("Mic stop error:", err);
+        }
+      }
     };
 
     socket.on("ai-copilot-suggestion", handleAiSuggestion);
@@ -113,7 +118,11 @@ function AssociateDashboard() {
       socket.off("ai-copilot-suggestion", handleAiSuggestion);
       socket.off("call-ended", handleCallEnded);
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try {
+          recognitionRef.current.stop();
+        } catch (err) {
+          console.log("Cleanup mic stop error:", err);
+        }
       }
     };
   }, [sessionId, user]);
@@ -141,9 +150,26 @@ function AssociateDashboard() {
     alert(`⚡ Executing Agentic Action: [${actionName}] successfully!`);
   };
 
-  // End Call & Trigger AI Summary
+  // End Call & Trigger AI Summary Handler Fix
   const handleEndCall = () => {
-    socket.emit("end-call", { sessionId });
+    isListeningRef.current = false;
+    setIsListening(false);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (err) {
+        console.log("Mic stop error on end call:", err);
+      }
+    }
+
+    socket.emit("end-call", {
+      sessionId,
+      agentName: user?.name || "Associate",
+      transcripts,
+      sentiment: aiSuggestion?.sentiment || "Neutral",
+      riskScore: aiSuggestion?.riskScore || "Low (0%)",
+      summary: "",
+    });
   };
 
   const isHighRisk = aiSuggestion?.riskScore?.includes("High");
@@ -161,7 +187,7 @@ function AssociateDashboard() {
           {!meetLink ? (
             <button
               onClick={handleGenerateMeet}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg"
+              className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg cursor-pointer"
             >
               <FaVideo /> Create Google Meet Link
             </button>
@@ -174,7 +200,7 @@ function AssociateDashboard() {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 2000);
                 }}
-                className="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1"
+                className="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1 cursor-pointer"
               >
                 <FaCopy /> {copied ? "Copied!" : "Copy"}
               </button>
@@ -191,7 +217,7 @@ function AssociateDashboard() {
 
           <button
             onClick={toggleMic}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
               isListening ? "bg-red-600 animate-pulse text-white" : "bg-cyan-600 hover:bg-cyan-500 text-white"
             }`}
           >
@@ -210,7 +236,7 @@ function AssociateDashboard() {
               <h3 className="text-xs font-mono text-slate-400 uppercase tracking-wider">Live Stream Transcript</h3>
               <button
                 onClick={handleEndCall}
-                className="bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow"
+                className="bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow cursor-pointer active:scale-95"
               >
                 <FaPhoneSlash /> End Call & Summarize
               </button>
@@ -293,7 +319,7 @@ function AssociateDashboard() {
               {aiSuggestion.actionButton && (
                 <button
                   onClick={() => handleActionButtonClick(aiSuggestion.actionButton)}
-                  className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition flex items-center justify-center gap-2 shadow-lg ${
+                  className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition flex items-center justify-center gap-2 shadow-lg cursor-pointer ${
                     isHighRisk
                       ? "bg-red-600 hover:bg-red-500 text-white shadow-red-600/30"
                       : "bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30"
@@ -332,15 +358,19 @@ function AssociateDashboard() {
                   navigator.clipboard.writeText(callSummary);
                   alert("Summary copied to clipboard!");
                 }}
-                className="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"
+                className="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <FaCopy /> Copy Summary
               </button>
               <button
-                onClick={() => setCallEnded(false)}
-                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 py-2.5 rounded-xl text-xs font-bold transition"
+                onClick={() => {
+                  setCallEnded(false);
+                  setTranscripts([]);
+                  setAiSuggestion(null);
+                }}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
               >
-                Close
+                Close & Reset Workspace
               </button>
             </div>
           </div>
