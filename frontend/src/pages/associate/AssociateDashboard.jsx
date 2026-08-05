@@ -30,7 +30,7 @@ function AssociateDashboard() {
   const recognitionRef = useRef(null);
   const isListeningRef = useRef(false);
 
-  // Unique Dynamic Session ID Tied to Logged In Associate
+  // Dynamic Session ID tied to the currently logged-in associate
   const sessionId = `session-${user?.id || user?._id || user?.name?.toLowerCase().replace(/\s+/g, '-') || "agent-1"}`;
 
   useEffect(() => {
@@ -43,10 +43,16 @@ function AssociateDashboard() {
   };
 
   useEffect(() => {
-    // Join Socket Room
+    const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
+    const currentName = user?.name || storedUser.name || "Associate";
+    const currentEmail = user?.email || storedUser.email || "";
+
+    // সকেট রুমে ডায়নামিক পরিচয় পাঠানো
     socket.emit("join-room", {
-      userId: user?.id || user?._id || "agent-1",
-      role: user?.role || "associate",
+      userId: user?.id || user?._id || storedUser._id || "agent-1",
+      role: user?.role || storedUser.role || "associate",
+      name: currentName,
+      email: currentEmail,
       sessionId,
     });
 
@@ -61,11 +67,15 @@ function AssociateDashboard() {
       speechObj.onresult = (e) => {
         const spokenText = e.results[e.results.length - 1][0].transcript;
 
-        // Send to Backend Engine
+        const activeUser = JSON.parse(localStorage.getItem("user") || "{}");
+        const activeName = user?.name || activeUser.name || "Associate";
+        const activeId = user?.id || user?._id || activeUser._id || "agent-1";
+
+        // ব্যাকএন্ডে ভয়েস ট্রান্সক্রিপ্ট পাঠানো
         socket.emit("send-transcript", {
           sessionId,
-          agentId: user?.id || user?._id || "agent-1",
-          agentName: user?.name || "Associate",
+          agentId: activeId,
+          agentName: activeName,
           sender: "Client/Agent",
           text: spokenText,
         });
@@ -89,24 +99,26 @@ function AssociateDashboard() {
       recognitionRef.current = speechObj;
     }
 
-    // 💡 Catch Real-Time Gemini AI Copilot Suggestions
+    // 🎯 FIX: শুধু নিজের Session ID-র সাজেস্টশন রিসিভ করবে
     const handleAiSuggestion = (data) => {
-      if (data) {
+      if (data && (!data.sessionId || data.sessionId === sessionId)) {
         setAiSuggestion(data);
       }
     };
 
-    // 📌 Catch Post-Call Summary Event
+    // 🎯 FIX: শুধু নিজের কল সেশনের Summary রিসিভ করবে
     const handleCallEnded = (data) => {
-      setCallEnded(true);
-      setCallSummary(data.callSummary || "Summary generated and call logged to supervisor CRM.");
-      setIsListening(false);
-      isListeningRef.current = false;
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (err) {
-          console.log("Mic stop error:", err);
+      if (data && (!data.sessionId || data.sessionId === sessionId)) {
+        setCallEnded(true);
+        setCallSummary(data.callSummary || "Summary generated and call logged to supervisor CRM.");
+        setIsListening(false);
+        isListeningRef.current = false;
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch (err) {
+            console.log("Mic stop error:", err);
+          }
         }
       }
     };
@@ -150,8 +162,9 @@ function AssociateDashboard() {
     alert(`⚡ Executing Agentic Action: [${actionName}] successfully!`);
   };
 
-  // End Call & Trigger AI Summary Handler Fix
+  // End Call & Trigger AI Summary Handler
   const handleEndCall = () => {
+    const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
     isListeningRef.current = false;
     setIsListening(false);
     if (recognitionRef.current) {
@@ -164,7 +177,7 @@ function AssociateDashboard() {
 
     socket.emit("end-call", {
       sessionId,
-      agentName: user?.name || "Associate",
+      agentName: user?.name || storedUser.name || "Associate",
       transcripts,
       sentiment: aiSuggestion?.sentiment || "Neutral",
       riskScore: aiSuggestion?.riskScore || "Low (0%)",
@@ -226,7 +239,7 @@ function AssociateDashboard() {
         </div>
       </div>
 
-      {/* Main Grid */}
+      {/* Main Grid Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
         {/* Live Audio Transcript Stream */}
@@ -282,7 +295,6 @@ function AssociateDashboard() {
 
           {aiSuggestion ? (
             <div className="space-y-3 text-xs">
-              {/* Sentiment & Risk Grid */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                   <span className="text-[10px] text-slate-400 block font-mono mb-1">SENTIMENT</span>
@@ -299,13 +311,11 @@ function AssociateDashboard() {
                 </div>
               </div>
 
-              {/* Customer Intent */}
               <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
                 <span className="text-[10px] text-slate-400 block font-mono mb-1">CUSTOMER INTENT</span>
                 <p className="text-slate-200 mt-0.5 leading-relaxed font-semibold">{aiSuggestion.intent}</p>
               </div>
 
-              {/* Suggested Response */}
               <div className="p-3.5 bg-cyan-950/40 border border-cyan-800/50 rounded-xl space-y-1">
                 <span className="text-[10px] text-cyan-400 font-mono font-bold block uppercase tracking-wider">
                   💡 SUGGESTED SMART RESPONSE
@@ -315,7 +325,6 @@ function AssociateDashboard() {
                 </p>
               </div>
 
-              {/* Dynamic Agentic Action Button */}
               {aiSuggestion.actionButton && (
                 <button
                   onClick={() => handleActionButtonClick(aiSuggestion.actionButton)}
@@ -339,7 +348,7 @@ function AssociateDashboard() {
 
       </div>
 
-      {/* 📌 POST-CALL SUMMARY MODAL POPUP */}
+      {/* Post-Call Summary Modal Popup */}
       {callEnded && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
