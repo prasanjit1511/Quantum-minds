@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import io from "socket.io-client";
+import axios from "axios";
 import { 
   FaPhoneAlt, 
   FaUserCheck, 
@@ -9,7 +10,8 @@ import {
   FaVolumeUp, 
   FaBell, 
   FaHistory,
-  FaUserShield
+  FaUserShield,
+  FaBrain
 } from "react-icons/fa";
 
 const socket = io("http://localhost:5000");
@@ -36,26 +38,42 @@ function SupervisorDashboard() {
   ]);
 
   useEffect(() => {
+    // 🎯 ডাটা ফেচিং লজিক সরাসরি useEffect-এর ভেতরে
+    const loadLiveAssociates = async () => {
+      try {
+        const res = await axios.get("http://localhost:5000/api/auth/associates");
+        if (res.data) {
+          setStats((prev) => ({
+            ...prev,
+            associates: res.data,
+          }));
+        }
+      } catch (err) {
+        console.error("Failed to fetch live associates:", err);
+      }
+    };
+
     // 1. Join Socket Room as Supervisor
     socket.emit("join-room", { userId: "supervisor-1", role: "supervisor" });
 
-    // 2. Request initial live stats
+    // 2. Initial Data Request
     socket.emit("get-supervisor-stats");
+    loadLiveAssociates();
 
-    // 📊 Real-time Stats Receiver
-    socket.on("update-supervisor-stats", (updatedStats) => {
+    // 📊 Real-time Stats Receiver from Backend
+    const handleUpdateStats = (updatedStats) => {
       if (updatedStats) {
         setStats((prev) => ({
           ...prev,
           ...updatedStats,
+          associates: updatedStats.associates?.length ? updatedStats.associates : prev.associates,
         }));
       }
-    });
+    };
 
     // 🎙️ Real-time Transcript Listener
-    socket.on("receive-transcript", (data) => {
+    const handleReceiveTranscript = (data) => {
       if (data && data.text) {
-        // Update Activity Feed
         setActivities((prev) => [
           {
             id: Date.now() + Math.random(),
@@ -66,7 +84,6 @@ function SupervisorDashboard() {
           ...prev.slice(0, 9),
         ]);
 
-        // Update Recent Logs
         setRecentLogs((prev) => [
           {
             id: Date.now() + Math.random(),
@@ -77,10 +94,10 @@ function SupervisorDashboard() {
           ...prev.slice(0, 9),
         ]);
       }
-    });
+    };
 
-    // 🚨 Real-time AI Suggestions & Escalation Detector
-    socket.on("ai-copilot-suggestion", (data) => {
+    // 🚨 Real-time AI Suggestions & Escalation Queue Sync
+    const handleAiSuggestion = (data) => {
       if (data) {
         const isHighRisk =
           data.riskScore?.toLowerCase().includes("high") ||
@@ -103,7 +120,7 @@ function SupervisorDashboard() {
           setActivities((prev) => [
             {
               id: Date.now() + Math.random(),
-              title: `🚨 High Risk Call: ${data.intent || "Immediate Intervention Required"}`,
+              title: `🚨 High Risk Call (${data.agentName}): ${data.intent || "Immediate Intervention Required"}`,
               time: new Date().toLocaleTimeString(),
               color: "bg-red-500",
             },
@@ -114,28 +131,36 @@ function SupervisorDashboard() {
         setRecentLogs((prev) => [
           {
             id: Date.now() + Math.random(),
-            text: `AI Insight: ${data.intent || "Analysis"} (${data.riskScore || "Logged"})`,
+            text: `AI Insight for ${data.agentName || "Agent"}: ${data.intent || "Analysis"}`,
             time: new Date().toLocaleTimeString(),
             badgeColor: isHighRisk ? "bg-red-500" : "bg-emerald-500",
           },
           ...prev.slice(0, 9),
         ]);
+
+        loadLiveAssociates();
       }
-    });
+    };
 
     // 🔚 Call Ended Event
-    socket.on("call-ended", (data) => {
+    const handleCallEnded = (data) => {
       if (data?.sessionId) {
         setLiveEscalations((prev) => prev.filter((item) => item.sessionId !== data.sessionId));
       }
       socket.emit("get-supervisor-stats");
-    });
+      loadLiveAssociates();
+    };
+
+    socket.on("update-supervisor-stats", handleUpdateStats);
+    socket.on("receive-transcript", handleReceiveTranscript);
+    socket.on("ai-copilot-suggestion", handleAiSuggestion);
+    socket.on("call-ended", handleCallEnded);
 
     return () => {
-      socket.off("update-supervisor-stats");
-      socket.off("receive-transcript");
-      socket.off("ai-copilot-suggestion");
-      socket.off("call-ended");
+      socket.off("update-supervisor-stats", handleUpdateStats);
+      socket.off("receive-transcript", handleReceiveTranscript);
+      socket.off("ai-copilot-suggestion", handleAiSuggestion);
+      socket.off("call-ended", handleCallEnded);
     };
   }, []);
 
@@ -174,9 +199,12 @@ function SupervisorDashboard() {
           <p className="text-slate-400 text-xs font-medium">Resolved</p>
           <h2 className="text-3xl font-mono font-bold text-emerald-400 mt-2">{stats.resolved}</h2>
         </div>
-        <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl">
-          <p className="text-slate-400 text-xs font-medium">AI Accuracy</p>
-          <h2 className="text-3xl font-mono font-bold text-cyan-400 mt-2">{stats.aiAccuracy}</h2>
+        <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl flex justify-between items-start">
+          <div>
+            <p className="text-slate-400 text-xs font-medium">Real AI Accuracy</p>
+            <h2 className="text-3xl font-mono font-bold text-cyan-400 mt-2">{stats.aiAccuracy}</h2>
+          </div>
+          <FaBrain className="text-purple-400 text-2xl mt-1" />
         </div>
         <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl">
           <p className="text-slate-400 text-xs font-medium">Risk Alerts</p>
@@ -247,7 +275,7 @@ function SupervisorDashboard() {
                   <div>
                     <h3 className="font-bold text-slate-100">{agent.name}</h3>
                     <p className="text-slate-500 font-mono text-[10px]">{agent.email}</p>
-                    <p className="text-slate-400 text-[10px] mt-1">{agent.problem}</p>
+                    <p className="text-slate-400 text-[10px] mt-1">{agent.problem || agent.currentIssue}</p>
                   </div>
                   <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border font-mono ${agent.statusColor}`}>
                     {agent.status}

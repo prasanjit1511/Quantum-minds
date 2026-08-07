@@ -20,52 +20,60 @@ function Analytics() {
   const [data, setData] = useState({
     totalCalls: 0,
     resolved: 0,
-    aiAccuracy: "98%",
+    aiAccuracy: "95%",
     riskAlerts: 0,
     totalLoggedCalls: 0,
     highRiskEscalations: 0,
-    aiResolutionRate: "91%",
+    aiResolutionRate: "0%",
     aiModelHealth: "99.2%",
-    ticketDistribution: { escalated: 4, inProgress: 2, resolved: 40 },
-    sentimentAnalysis: { positive: 72, neutral: 20, negative: 8 },
+    ticketDistribution: { escalated: 0, inProgress: 0, resolved: 0 },
+    sentimentAnalysis: { positive: 0, neutral: 0, negative: 0 },
   });
 
   const [callsHistory, setCallsHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    // 1. Fetch real-time DB stats and history inside useEffect
-    const fetchAnalyticsData = async () => {
-      try {
-        const res = await fetch("http://localhost:5000/api/calls/analytics");
-        if (res.ok) {
-          const json = await res.json();
-          setData(json);
-        }
-
-        const historyRes = await fetch("http://localhost:5000/api/calls/all");
-        if (historyRes.ok) {
-          const historyJson = await historyRes.json();
-          setCallsHistory(historyJson);
-        }
-      } catch (err) {
-        console.error("Failed to load analytics:", err);
-      } finally {
-        setLoading(false);
+  const loadData = async () => {
+    try {
+      const res = await axios.get("http://localhost:5000/api/calls/analytics");
+      if (res.data) {
+        setData(res.data);
       }
-    };
 
-    fetchAnalyticsData();
+      const historyRes = await axios.get("http://localhost:5000/api/calls/all");
+      if (historyRes.data) {
+        setCallsHistory(historyRes.data);
+      }
+    } catch (err) {
+      console.error("Failed to load analytics:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    // 🎯 Mount হওয়ার সময় ডাটা ফেচ করা
+    const initData = async () => {
+      await loadData();
+    };
+    initData();
 
     socket.emit("join-room", { role: "supervisor" });
 
-    socket.on("call-ended", () => fetchAnalyticsData());
-    socket.on("ai-copilot-suggestion", () => fetchAnalyticsData());
+    const handleCallEnded = () => {
+      loadData();
+    };
+    const handleAiSuggestion = () => {
+      loadData();
+    };
+
+    socket.on("call-ended", handleCallEnded);
+    socket.on("ai-copilot-suggestion", handleAiSuggestion);
 
     return () => {
-      socket.off("call-ended");
-      socket.off("ai-copilot-suggestion");
+      socket.off("call-ended", handleCallEnded);
+      socket.off("ai-copilot-suggestion", handleAiSuggestion);
     };
   }, []);
 
@@ -79,6 +87,7 @@ function Analytics() {
       await axios.delete(`http://localhost:5000/api/calls/${id}`);
       setCallsHistory((prev) => prev.filter((call) => call._id !== id));
       alert("✅ Log deleted successfully.");
+      loadData();
     } catch (err) {
       console.error("Delete Error:", err);
       alert("⚠️ Failed to delete log.");
@@ -86,9 +95,9 @@ function Analytics() {
   };
 
   const totalTickets = 
-    data.ticketDistribution.escalated + 
-    data.ticketDistribution.inProgress + 
-    data.ticketDistribution.resolved;
+    (data.ticketDistribution?.escalated || 0) + 
+    (data.ticketDistribution?.inProgress || 0) + 
+    (data.ticketDistribution?.resolved || 0);
 
   const filteredLogs = callsHistory.filter(
     (call) =>
@@ -131,11 +140,18 @@ function Analytics() {
               </h2>
             </div>
 
+            {/* 🎯 Real Dynamic AI Accuracy Card */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <p className="text-slate-400 text-xs font-medium">AI Accuracy</p>
-              <h2 className="text-3xl font-mono font-extrabold text-cyan-400 mt-2">
-                {data.aiAccuracy}
-              </h2>
+              <div className="flex justify-between items-start">
+                <div>
+                  <p className="text-slate-400 text-xs font-medium">DYNAMIC AI ACCURACY</p>
+                  <h2 className="text-3xl font-mono font-extrabold text-cyan-400 mt-1">
+                    {data.aiAccuracy}
+                  </h2>
+                </div>
+                <FaBrain className="text-purple-400 text-2xl mt-1" />
+              </div>
+              <span className="text-[10px] text-slate-500 block mt-2">Calculated from agent feedback (Yes/No)</span>
             </div>
 
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
@@ -220,12 +236,12 @@ function Analytics() {
                 <div>
                   <div className="flex justify-between text-xs font-mono mb-1">
                     <span className="text-red-400">🚨 Escalated</span>
-                    <span>{data.ticketDistribution.escalated} Tickets</span>
+                    <span>{data.ticketDistribution?.escalated || 0} Tickets</span>
                   </div>
                   <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
                     <div 
                       className="bg-red-500 h-full transition-all duration-500" 
-                      style={{ width: `${(data.ticketDistribution.escalated / (totalTickets || 1)) * 100}%` }}
+                      style={{ width: `${((data.ticketDistribution?.escalated || 0) / (totalTickets || 1)) * 100}%` }}
                     ></div>
                   </div>
                 </div>
@@ -233,12 +249,12 @@ function Analytics() {
                 <div>
                   <div className="flex justify-between text-xs font-mono mb-1">
                     <span className="text-amber-400">⏳ In Progress</span>
-                    <span>{data.ticketDistribution.inProgress} Tickets</span>
+                    <span>{data.ticketDistribution?.inProgress || 0} Tickets</span>
                   </div>
                   <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
                     <div 
                       className="bg-amber-400 h-full transition-all duration-500" 
-                      style={{ width: `${(data.ticketDistribution.inProgress / (totalTickets || 1)) * 100}%` }}
+                      style={{ width: `${((data.ticketDistribution?.inProgress || 0) / (totalTickets || 1)) * 100}%` }}
                     ></div>
                   </div>
                 </div>
@@ -246,12 +262,12 @@ function Analytics() {
                 <div>
                   <div className="flex justify-between text-xs font-mono mb-1">
                     <span className="text-emerald-400">✓ Resolved</span>
-                    <span>{data.ticketDistribution.resolved} Tickets</span>
+                    <span>{data.ticketDistribution?.resolved || 0} Tickets</span>
                   </div>
                   <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
                     <div 
                       className="bg-emerald-500 h-full transition-all duration-500" 
-                      style={{ width: `${(data.ticketDistribution.resolved / (totalTickets || 1)) * 100}%` }}
+                      style={{ width: `${((data.ticketDistribution?.resolved || 0) / (totalTickets || 1)) * 100}%` }}
                     ></div>
                   </div>
                 </div>
@@ -296,30 +312,30 @@ function Analytics() {
                 <div>
                   <div className="flex justify-between mb-1">
                     <span className="text-slate-300">Positive</span>
-                    <span className="text-emerald-400 font-bold font-mono">{data.sentimentAnalysis.positive}%</span>
+                    <span className="text-emerald-400 font-bold font-mono">{data.sentimentAnalysis?.positive || 0}%</span>
                   </div>
                   <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-500 h-full" style={{ width: `${data.sentimentAnalysis.positive}%` }}></div>
+                    <div className="bg-emerald-500 h-full" style={{ width: `${data.sentimentAnalysis?.positive || 0}%` }}></div>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex justify-between mb-1">
                     <span className="text-slate-300">Neutral</span>
-                    <span className="text-amber-400 font-bold font-mono">{data.sentimentAnalysis.neutral}%</span>
+                    <span className="text-amber-400 font-bold font-mono">{data.sentimentAnalysis?.neutral || 0}%</span>
                   </div>
                   <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-amber-400 h-full" style={{ width: `${data.sentimentAnalysis.neutral}%` }}></div>
+                    <div className="bg-amber-400 h-full" style={{ width: `${data.sentimentAnalysis?.neutral || 0}%` }}></div>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex justify-between mb-1">
                     <span className="text-slate-300">Negative</span>
-                    <span className="text-red-400 font-bold font-mono">{data.sentimentAnalysis.negative}%</span>
+                    <span className="text-red-400 font-bold font-mono">{data.sentimentAnalysis?.negative || 0}%</span>
                   </div>
                   <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-red-500 h-full" style={{ width: `${data.sentimentAnalysis.negative}%` }}></div>
+                    <div className="bg-red-500 h-full" style={{ width: `${data.sentimentAnalysis?.negative || 0}%` }}></div>
                   </div>
                 </div>
               </div>

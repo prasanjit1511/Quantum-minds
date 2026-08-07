@@ -30,7 +30,7 @@ function AssociateDashboard() {
   const recognitionRef = useRef(null);
   const isListeningRef = useRef(false);
 
-  // Dynamic Session ID tied to the currently logged-in associate
+  // Dynamic Session ID tied to current associate
   const sessionId = `session-${user?.id || user?._id || user?.name?.toLowerCase().replace(/\s+/g, '-') || "agent-1"}`;
 
   useEffect(() => {
@@ -38,23 +38,31 @@ function AssociateDashboard() {
   }, [isListening]);
 
   const handleGenerateMeet = () => {
-    const validMeet = "https://meet.google.com/new";
-    setMeetLink(validMeet);
+    setMeetLink("https://meet.google.com/new");
   };
 
   useEffect(() => {
-    const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-    const currentName = user?.name || storedUser.name || "Associate";
-    const currentEmail = user?.email || storedUser.email || "";
+    // 🎯 সকেট রুম জয়েন ইভেন্ট ফাংশন
+    const emitJoinRoom = () => {
+      const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
+      const currentName = (user?.name || storedUser.name || "Associate").trim();
+      const currentEmail = (user?.email || storedUser.email || "").trim();
+      const currentUserId = user?.id || user?._id || storedUser._id || storedUser.id || "agent-1";
 
-    // সকেট রুমে ডায়নামিক পরিচয় পাঠানো
-    socket.emit("join-room", {
-      userId: user?.id || user?._id || storedUser._id || "agent-1",
-      role: user?.role || storedUser.role || "associate",
-      name: currentName,
-      email: currentEmail,
-      sessionId,
-    });
+      socket.emit("join-room", {
+        userId: currentUserId,
+        role: user?.role || storedUser.role || "associate",
+        name: currentName,
+        email: currentEmail,
+        sessionId,
+      });
+    };
+
+    // ১ম বার ইমিট করা
+    emitJoinRoom();
+
+    // 🎯 সকেট রি-কানেক্ট হলে স্বয়ংক্রিয়ভাবে আবার জয়েন করা
+    socket.on("connect", emitJoinRoom);
 
     // Speech Recognition Setup
     if ("webkitSpeechRecognition" in window || "SpeechRecognition" in window) {
@@ -68,10 +76,9 @@ function AssociateDashboard() {
         const spokenText = e.results[e.results.length - 1][0].transcript;
 
         const activeUser = JSON.parse(localStorage.getItem("user") || "{}");
-        const activeName = user?.name || activeUser.name || "Associate";
+        const activeName = (user?.name || activeUser.name || "Associate").trim();
         const activeId = user?.id || user?._id || activeUser._id || "agent-1";
 
-        // ব্যাকএন্ডে ভয়েস ট্রান্সক্রিপ্ট পাঠানো
         socket.emit("send-transcript", {
           sessionId,
           agentId: activeId,
@@ -99,14 +106,12 @@ function AssociateDashboard() {
       recognitionRef.current = speechObj;
     }
 
-    // 🎯 FIX: শুধু নিজের Session ID-র সাজেস্টশন রিসিভ করবে
     const handleAiSuggestion = (data) => {
       if (data && (!data.sessionId || data.sessionId === sessionId)) {
         setAiSuggestion(data);
       }
     };
 
-    // 🎯 FIX: শুধু নিজের কল সেশনের Summary রিসিভ করবে
     const handleCallEnded = (data) => {
       if (data && (!data.sessionId || data.sessionId === sessionId)) {
         setCallEnded(true);
@@ -127,6 +132,7 @@ function AssociateDashboard() {
     socket.on("call-ended", handleCallEnded);
 
     return () => {
+      socket.off("connect", emitJoinRoom);
       socket.off("ai-copilot-suggestion", handleAiSuggestion);
       socket.off("call-ended", handleCallEnded);
       if (recognitionRef.current) {
@@ -157,12 +163,10 @@ function AssociateDashboard() {
     }
   };
 
-  // Action Button Click Handler
   const handleActionButtonClick = (actionName) => {
     alert(`⚡ Executing Agentic Action: [${actionName}] successfully!`);
   };
 
-  // End Call & Trigger AI Summary Handler
   const handleEndCall = () => {
     const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
     isListeningRef.current = false;
@@ -177,7 +181,7 @@ function AssociateDashboard() {
 
     socket.emit("end-call", {
       sessionId,
-      agentName: user?.name || storedUser.name || "Associate",
+      agentName: (user?.name || storedUser.name || "Associate").trim(),
       transcripts,
       sentiment: aiSuggestion?.sentiment || "Neutral",
       riskScore: aiSuggestion?.riskScore || "Low (0%)",
@@ -189,7 +193,6 @@ function AssociateDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white p-4 md:p-6 space-y-6">
-      {/* Header & Google Meet Tool */}
       <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-wrap justify-between items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-cyan-400">Associate Workspace</h1>
@@ -239,10 +242,7 @@ function AssociateDashboard() {
         </div>
       </div>
 
-      {/* Main Grid Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Live Audio Transcript Stream */}
         <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-center mb-3">
@@ -272,7 +272,6 @@ function AssociateDashboard() {
           </div>
         </div>
 
-        {/* Gemini AI Copilot Panel */}
         <div className={`bg-slate-900 border rounded-2xl p-5 shadow-xl transition-all duration-300 ${
           isHighRisk 
             ? "border-red-500 shadow-red-500/20 shadow-2xl ring-2 ring-red-500/30" 
@@ -337,6 +336,30 @@ function AssociateDashboard() {
                   <FaBolt /> {aiSuggestion.actionButton}
                 </button>
               )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px] mt-2">
+                <span className="text-slate-400">Was this suggestion accurate?</span>
+                <div className="flex gap-2">
+                  <button 
+                    onClick={() => {
+                      socket.emit("ai-feedback", { sessionId, isAccurate: true });
+                      alert("Thanks for feedback! 👍");
+                    }}
+                    className="bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 px-2 py-1 rounded hover:bg-emerald-600/30 cursor-pointer transition"
+                  >
+                    👍 Yes
+                  </button>
+                  <button 
+                    onClick={() => {
+                      socket.emit("ai-feedback", { sessionId, isAccurate: false });
+                      alert("Feedback saved! 👎");
+                    }}
+                    className="bg-red-600/20 text-red-400 border border-red-500/30 px-2 py-1 rounded hover:bg-red-600/30 cursor-pointer transition"
+                  >
+                    👎 No
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center h-[360px] text-slate-500 text-xs gap-3 text-center">
@@ -345,10 +368,8 @@ function AssociateDashboard() {
             </div>
           )}
         </div>
-
       </div>
 
-      {/* Post-Call Summary Modal Popup */}
       {callEnded && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">

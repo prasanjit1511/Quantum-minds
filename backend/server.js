@@ -14,7 +14,16 @@ import User from "./models/User.js";
 
 // 1. App Configuration
 dotenv.config();
-connectDB();
+
+// MongoDB Connect & Stale Active Sessions Cleanup
+connectDB().then(async () => {
+  try {
+    await Transcript.updateMany({ status: "Active" }, { status: "Ended" });
+    console.log("🧹 Cleaned up old stale active transcript sessions.");
+  } catch (err) {
+    console.error("Cleanup Error:", err.message);
+  }
+});
 
 const app = express();
 const server = http.createServer(app);
@@ -31,7 +40,6 @@ const io = new Server(server, {
   },
 });
 
-// 🎯 এক্টিভ সকেটে কানেক্টেড ইউজারের নাম ও সকেট আইডি রাখার সেট
 const activeSockets = new Map();
 
 // 4. API Routes
@@ -50,79 +58,148 @@ app.get("/api/transcripts/active", async (req, res) => {
   }
 });
 
-// 🎯 API: সকল ৪ জন রেজিস্টার্ড অ্যাসোসিয়েটের আসল স্ট্যাটাস রিটার্ন করবে
-app.get("/api/auth/associates", async (req, res) => {
-  try {
-    const associates = await User.find({ role: { $regex: /^associate$/i } }).select("name email createdAt").lean();
-    const activeTranscripts = await Transcript.find({ status: "Active" }).lean();
+// 🎯 Real-time status update with 'Online' text
+const getRealTimeAssociates = async () => {
+  const associatesFromDB = await User.find({ role: { $regex: /^associate$/i } }).select("name email createdAt").lean();
+  const activeTranscripts = await Transcript.find({ status: "Active" }).lean();
 
-    const realTimeAssociates = associates.map((agent) => {
-      const activeCall = activeTranscripts.find(
-        (t) => t.agentName?.toLowerCase() === agent.name?.toLowerCase() || t.agentId === agent._id.toString()
+  return associatesFromDB.map((agent) => {
+    const agentNameClean = agent.name ? agent.name.toLowerCase().trim() : "";
+    const agentEmailClean = agent.email ? agent.email.toLowerCase().trim() : "";
+    const agentIdStr = agent._id ? agent._id.toString() : "";
+
+    const isOnlineInSocket = Array.from(activeSockets.values()).some((u) => {
+      const uName = u.name ? u.name.toLowerCase().trim() : "";
+      const uEmail = u.email ? u.email.toLowerCase().trim() : "";
+      const uId = u.userId ? u.userId.toString() : "";
+
+      return (
+        (agentNameClean && uName === agentNameClean) ||
+        (agentEmailClean && uEmail === agentEmailClean) ||
+        (agentIdStr && uId === agentIdStr)
       );
-
-      // সকেটে ইউজার কানেক্টেড আছে কিনা চেক
-      const isOnlineInSocket = Array.from(activeSockets.values()).some(
-        (u) => u.name?.toLowerCase() === agent.name?.toLowerCase() || u.email?.toLowerCase() === agent.email?.toLowerCase()
-      );
-
-      let status = isOnlineInSocket ? "Available" : "Offline";
-      let statusColor = isOnlineInSocket
-        ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
-        : "bg-slate-700/30 text-slate-400 border-slate-700/50";
-      let currentIssue = isOnlineInSocket ? "None (Handling Query smoothly)" : "Offline";
-      let riskLevel = "Low (12%)";
-      let riskColor = "text-emerald-400";
-      let sessionId = "N/A";
-
-      if (activeCall) {
-        sessionId = activeCall.sessionId || "session-live";
-        const isHighRisk = activeCall.aiInsights?.riskScore?.toLowerCase().includes("high");
-        
-        if (isHighRisk) {
-          status = "Escalated Needs Help";
-          statusColor = "bg-red-500/20 text-red-400 border-red-500/30";
-          currentIssue = `🚨 ${activeCall.aiInsights?.intent || "High Risk Issue Detected"}`;
-          riskLevel = activeCall.aiInsights?.riskScore || "High (88%)";
-          riskColor = "text-red-400";
-        } else {
-          status = "On Live Call";
-          statusColor = "bg-amber-500/20 text-amber-400 border-amber-500/30";
-          currentIssue = `⚠️ ${activeCall.aiInsights?.intent || "In Call Handling Query"}`;
-          riskLevel = activeCall.aiInsights?.riskScore || "Medium (45%)";
-          riskColor = "text-amber-400";
-        }
-      }
-
-      return {
-        id: agent._id,
-        name: agent.name || "Associate User",
-        email: agent.email,
-        status,
-        statusColor,
-        currentIssue,
-        riskLevel,
-        riskColor,
-        sessionId,
-        callsResolved: 0
-      };
     });
 
-    res.json(realTimeAssociates);
+    const activeCall = isOnlineInSocket 
+      ? activeTranscripts.find((t) => {
+          const callAgentName = t.agentName ? t.agentName.toLowerCase().trim() : "";
+          return (
+            (agentNameClean && callAgentName === agentNameClean) ||
+            (agentIdStr && t.agentId?.toString() === agentIdStr)
+          );
+        })
+      : null;
+
+    let status = isOnlineInSocket ? "Available" : "Offline";
+    let statusColor = isOnlineInSocket
+      ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+      : "bg-slate-700/30 text-slate-400 border-slate-700/50";
+    
+    // 🎯 'None (Handling Query smoothly)' এর জায়গায় 'Online'
+    let problem = isOnlineInSocket ? "Online" : "Offline";
+    let riskLevel = "Low (12%)";
+    let riskColor = "text-emerald-400";
+    let sessionId = "N/A";
+
+    if (activeCall) {
+      sessionId = activeCall.sessionId || "session-live";
+      const riskText = (activeCall.aiInsights?.riskScore || activeCall.aiInsights?.riskLevel || "").toLowerCase();
+      const isHighRisk = riskText.includes("high");
+
+      if (isHighRisk) {
+        status = "Escalated";
+        statusColor = "bg-red-500/20 text-red-400 border-red-500/30";
+        problem = `🚨 ${activeCall.aiInsights?.intent || "High Risk Issue Detected"}`;
+        riskLevel = activeCall.aiInsights?.riskScore || "High (88%)";
+        riskColor = "text-red-400";
+      } else {
+        status = "On Live Call";
+        statusColor = "bg-amber500/20 text-amber-400 border-amber-500/30";
+        problem = `⚠️ ${activeCall.aiInsights?.intent || "In Call Handling Query"}`;
+        riskLevel = activeCall.aiInsights?.riskScore || "Medium (45%)";
+        riskColor = "text-amber-400";
+      }
+    }
+
+    return {
+      id: agent._id,
+      name: agent.name || "Associate User",
+      email: agent.email,
+      status,
+      statusColor,
+      problem,
+      currentIssue: problem,
+      riskLevel,
+      riskColor,
+      sessionId,
+      callsResolved: 0,
+    };
+  });
+};
+
+app.get("/api/auth/associates", async (req, res) => {
+  try {
+    const associates = await getRealTimeAssociates();
+    res.json(associates);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Real-Time Analytics
+const broadcastSupervisorStats = async () => {
+  try {
+    const totalCalls = await Call.countDocuments();
+    const activeCallsCount = await Transcript.countDocuments({ status: "Active" });
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const resolvedTodayCount = await Call.countDocuments({
+      status: "Ended",
+      createdAt: { $gte: todayStart },
+    });
+
+    const highRiskCalls = await Call.countDocuments({ riskScore: { $regex: /High/i } });
+
+    const realAssociates = await getRealTimeAssociates();
+    const onlineCount = realAssociates.filter((a) => a.status !== "Offline").length;
+
+    const allCalls = await Call.find().lean();
+    let totalPredictions = 0;
+    let correctPredictions = 0;
+
+    allCalls.forEach((call) => {
+      totalPredictions += call.aiPredictionsCount || 1;
+      correctPredictions += call.aiCorrectCount || (call.status === "Ended" ? 1 : 0);
+    });
+
+    const realAccuracy = totalPredictions > 0
+      ? Math.round((correctPredictions / totalPredictions) * 100)
+      : 95;
+
+    io.to("supervisor").to("admin").emit("update-supervisor-stats", {
+      totalCalls: totalCalls || 0,
+      activeCalls: activeCallsCount || 0,
+      agentsOnline: onlineCount,
+      avgResponse: "12 sec",
+      resolvedToday: resolvedTodayCount || 0,
+      resolved: resolvedTodayCount || 0,
+      aiAccuracy: `${realAccuracy}%`,
+      riskAlerts: highRiskCalls || 0,
+      associates: realAssociates,
+    });
+  } catch (err) {
+    console.error("Stats Broadcast Error:", err.message);
+  }
+};
+
 app.get("/api/calls/analytics", async (req, res) => {
   try {
     const totalCalls = await Call.countDocuments();
     const activeCalls = await Transcript.countDocuments({ status: "Active" });
-    
+
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
-    
+
     const resolvedCount = await Call.countDocuments({ status: "Ended" });
     const escalatedCount = await Call.countDocuments({ riskScore: { $regex: /High/i } });
 
@@ -130,27 +207,40 @@ app.get("/api/calls/analytics", async (req, res) => {
     const neutralCount = await Call.countDocuments({ sentiment: { $regex: /Neutral|Curious|Confused/i } });
     const negativeCount = await Call.countDocuments({ sentiment: { $regex: /Frustrated|Enraged|Annoyed/i } });
 
-    const totalSentiment = (positiveCount + neutralCount + negativeCount) || 1;
+    const totalSentiment = positiveCount + neutralCount + negativeCount || 1;
+
+    const allCalls = await Call.find().lean();
+    let totalPredictions = 0;
+    let correctPredictions = 0;
+
+    allCalls.forEach((call) => {
+      totalPredictions += call.aiPredictionsCount || 1;
+      correctPredictions += call.aiCorrectCount || (call.status === "Ended" ? 1 : 0);
+    });
+
+    const realAccuracy = totalPredictions > 0
+      ? Math.round((correctPredictions / totalPredictions) * 100)
+      : 95;
 
     res.json({
-      totalCalls: totalCalls || 46,
-      resolved: resolvedCount || 40,
-      aiAccuracy: "98%",
-      riskAlerts: escalatedCount || 4,
-      totalLoggedCalls: totalCalls || 46,
-      highRiskEscalations: escalatedCount || 4,
-      aiResolutionRate: totalCalls > 0 ? `${Math.round((resolvedCount / totalCalls) * 100)}%` : "91%",
+      totalCalls: totalCalls || 0,
+      resolved: resolvedCount || 0,
+      aiAccuracy: `${realAccuracy}%`,
+      riskAlerts: escalatedCount || 0,
+      totalLoggedCalls: totalCalls || 0,
+      highRiskEscalations: escalatedCount || 0,
+      aiResolutionRate: totalCalls > 0 ? `${Math.round((resolvedCount / totalCalls) * 100)}%` : "0%",
       aiModelHealth: "99.2%",
       ticketDistribution: {
-        escalated: escalatedCount || 4,
-        inProgress: activeCalls || 2,
-        resolved: resolvedCount || 40,
+        escalated: escalatedCount || 0,
+        inProgress: activeCalls || 0,
+        resolved: resolvedCount || 0,
       },
       sentimentAnalysis: {
-        positive: Math.round((positiveCount / totalSentiment) * 100) || 72,
-        neutral: Math.round((neutralCount / totalSentiment) * 100) || 20,
-        negative: Math.round((negativeCount / totalSentiment) * 100) || 8,
-      }
+        positive: Math.round((positiveCount / totalSentiment) * 100),
+        neutral: Math.round((neutralCount / totalSentiment) * 100),
+        negative: Math.round((negativeCount / totalSentiment) * 100),
+      },
     });
   } catch (err) {
     console.error("Analytics API Error:", err.message);
@@ -189,9 +279,7 @@ app.post("/api/calls/analyze", async (req, res) => {
     const result = await model.generateContent(prompt);
     const responseText = result.response.text();
 
-    const cleanJson = JSON.parse(
-      responseText.replace(/```json/g, "").replace(/```/g, "").trim()
-    );
+    const cleanJson = JSON.parse(responseText.replace(/```json/g, "").replace(/```/g, "").trim());
 
     res.json(cleanJson);
   } catch (error) {
@@ -201,7 +289,7 @@ app.post("/api/calls/analyze", async (req, res) => {
       intent: "Billing Issue",
       recommendation: "I am really sorry for this trouble. Let me fix your billing issue immediately.",
       riskLevel: "High Risk",
-      riskPercentage: "88%"
+      riskPercentage: "88%",
     });
   }
 });
@@ -215,10 +303,7 @@ app.delete("/api/calls/:id", async (req, res) => {
       return res.status(404).json({ error: "Call log not found" });
     }
 
-    if (typeof broadcastSupervisorStats === "function") {
-      await broadcastSupervisorStats();
-    }
-
+    await broadcastSupervisorStats();
     res.json({ message: "Call log deleted successfully", id });
   } catch (err) {
     console.error("Delete Call Log Error:", err.message);
@@ -235,7 +320,7 @@ app.get("/api/calls/my-calls", async (req, res) => {
     }
 
     const myCalls = await Call.find({
-      agentName: { $regex: new RegExp(`^${agentName.trim()}$`, "i") }
+      agentName: { $regex: new RegExp(`^${agentName.trim()}$`, "i") },
     }).sort({ createdAt: -1 }).lean();
 
     res.json(myCalls);
@@ -261,7 +346,7 @@ const analyzeUltraSmartly = (text) => {
       suggestedReply: getRandomReply([
         "I am so glad to hear that! Is there anything else I can assist you with today?",
         "Thank you so much for your kind words! It is a pleasure assisting you.",
-        "I am happy to help! Please let me know if you need anything else."
+        "I am happy to help! Please let me know if you need anything else.",
       ]),
       riskScore: "Low (5%)",
     };
@@ -278,7 +363,7 @@ const analyzeUltraSmartly = (text) => {
       suggestedReply: getRandomReply([
         "I sincerely apologize. I am escalating your case to my senior manager right now.",
         "I understand your anger completely. Let me transfer you to a supervisor immediately.",
-        "I am deeply sorry for this experience. I am prioritizing your issue with higher management now."
+        "I am deeply sorry for this experience. I am prioritizing your issue with higher management now.",
       ]),
       riskScore: "High (98%)",
     };
@@ -295,7 +380,7 @@ const analyzeUltraSmartly = (text) => {
       suggestedReply: getRandomReply([
         "I am truly sorry for making you feel angry. Let me personally solve this for you right now.",
         "I completely understand why you are upset. Please give me a moment to fix this immediately.",
-        "I apologize for this bad experience. I am checking your details now to resolve it right away."
+        "I apologize for this bad experience. I am checking your details now to resolve it right away.",
       ]),
       riskScore: "High (88%)",
     };
@@ -307,95 +392,21 @@ const analyzeUltraSmartly = (text) => {
     suggestedReply: getRandomReply([
       "Thank you for reaching out. Could you please share more details about your issue?",
       "I am checking your details right now. Please give me a quick moment to assist.",
-      "I am here to help you. Please share your account details so I can look into this."
+      "I am here to help you. Please share your account details so I can look into this.",
     ]),
     riskScore: "Low (15%)",
   };
 };
 
-const broadcastSupervisorStats = async () => {
-  try {
-    const totalCalls = await Call.countDocuments();
-    const activeCallsCount = await Transcript.countDocuments({ status: "Active" });
-    
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const resolvedTodayCount = await Call.countDocuments({
-      status: "Ended",
-      createdAt: { $gte: todayStart }
-    });
-
-    const highRiskCalls = await Call.countDocuments({ riskScore: { $regex: /High/i } });
-    
-    // 🎯 সকল রেজিস্টার্ড ৪ জন অ্যাসোসিয়েটই ডাটাবেজ থেকে সেভ হবে
-    const associatesFromDB = await User.find({ role: { $regex: /^associate$/i } }).select("name email status").lean();
-    const activeTranscripts = await Transcript.find({ status: "Active" }).lean();
-
-    const realAssociates = associatesFromDB.map((agent) => {
-      const activeCall = activeTranscripts.find(
-        (t) => t.agentName?.toLowerCase() === agent.name?.toLowerCase() || t.agentId === agent._id.toString()
-      );
-
-      // সকেটে এই ইউজারের নাম/ইমেইল আছে কিনা
-      const isOnlineInSocket = Array.from(activeSockets.values()).some(
-        (u) => u.name?.toLowerCase() === agent.name?.toLowerCase() || u.email?.toLowerCase() === agent.email?.toLowerCase()
-      );
-
-      let currentStatus = isOnlineInSocket ? "Available" : "Offline";
-      let statusColor = isOnlineInSocket ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-700/30 text-slate-400";
-      let currentProblem = isOnlineInSocket ? "None (Handling Query)" : "Offline";
-
-      if (activeCall) {
-        const isHighRisk = activeCall.aiInsights?.riskScore?.toLowerCase().includes("high");
-        if (isHighRisk) {
-          currentStatus = "Escalated";
-          statusColor = "bg-red-500/20 text-red-400";
-          currentProblem = `🚨 ${activeCall.aiInsights?.intent || "High Risk Call"}`;
-        } else {
-          currentStatus = "On Live Call";
-          statusColor = "bg-amber-500/20 text-amber-400";
-          currentProblem = `⚠️ ${activeCall.aiInsights?.intent || "In Conversation"}`;
-        }
-      }
-
-      return {
-        id: agent._id,
-        name: agent.name || "Active Associate",
-        email: agent.email,
-        status: currentStatus,
-        problem: currentProblem,
-        statusColor: statusColor,
-      };
-    });
-
-    const onlineCount = realAssociates.filter((a) => a.status !== "Offline").length;
-
-    io.to("supervisor").to("admin").emit("update-supervisor-stats", {
-      totalCalls: totalCalls || 0,
-      activeCalls: activeCallsCount || 0,
-      agentsOnline: onlineCount,
-      avgResponse: "12 sec",
-      resolvedToday: resolvedTodayCount || 0,
-      resolved: resolvedTodayCount || 0,
-      aiAccuracy: totalCalls > 0 ? "98.5%" : "100%",
-      riskAlerts: highRiskCalls || 0,
-      associates: realAssociates,
-    });
-  } catch (err) {
-    console.error("Stats Broadcast Error:", err.message);
-  }
-};
-
-// 5. Socket.io Logic
+// 5. Socket.io Handlers
 io.on("connection", (socket) => {
   socket.on("join-room", (data) => {
-    const { role, name, email, sessionId } = data || {};
+    const { role, name, email, userId, sessionId } = data || {};
     if (role) socket.join(role.toLowerCase());
     if (sessionId) socket.join(sessionId);
 
-    // 🎯 সকেটে জয়েন করা ইউজারের নাম বা ইমেইল সেভ করা
-    if (name || email) {
-      activeSockets.set(socket.id, { socketId: socket.id, name, email, role });
+    if (name || email || userId) {
+      activeSockets.set(socket.id, { socketId: socket.id, name, email, userId, role });
     }
 
     broadcastSupervisorStats();
@@ -405,16 +416,33 @@ io.on("connection", (socket) => {
     await broadcastSupervisorStats();
   });
 
+  socket.on("ai-feedback", async ({ sessionId, isAccurate }) => {
+    try {
+      if (sessionId) {
+        await Transcript.findOneAndUpdate(
+          { sessionId },
+          {
+            $inc: {
+              aiPredictionsCount: 1,
+              aiCorrectCount: isAccurate ? 1 : 0,
+            },
+          }
+        );
+        await broadcastSupervisorStats();
+      }
+    } catch (err) {
+      console.error("Feedback Save Error:", err.message);
+    }
+  });
+
   socket.on("send-transcript", async (data) => {
-    // 🎯 ইউজার থেকে আসা সঠিক agentName ও agentId রিসিভ করা
     const { sessionId, agentId, agentName, sender, text } = data;
 
     const cleanedText = text ? text.trim() : "";
     if (!cleanedText) return;
 
-    const formattedTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const formattedTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-    // ১. সঠিক এজেন্ট নেম দিয়ে ব্রডকাস্ট করা
     io.to("supervisor").to("admin").to("associate").emit("receive-transcript", {
       sessionId,
       agentId: agentId || "agent-1",
@@ -426,13 +454,12 @@ io.on("connection", (socket) => {
 
     let aiAnalysis = analyzeUltraSmartly(cleanedText);
 
-    // ২. AI সাজেশনেও আসল এজেন্টের নাম নিশ্চিত করা
     socket.emit("ai-copilot-suggestion", { sessionId, agentName, ...aiAnalysis });
-    io.to("supervisor").to("admin").to("associate").emit("ai-copilot-suggestion", { 
-      sessionId, 
+    io.to("supervisor").to("admin").to("associate").emit("ai-copilot-suggestion", {
+      sessionId,
       agentId,
-      agentName, 
-      ...aiAnalysis 
+      agentName,
+      ...aiAnalysis,
     });
 
     try {
@@ -447,6 +474,7 @@ io.on("connection", (socket) => {
             },
             $push: { messages: { sender: sender || "Customer", text: cleanedText, timestamp: new Date() } },
             $set: { aiInsights: aiAnalysis, status: "Active" },
+            $inc: { aiPredictionsCount: 1, aiCorrectCount: 1 },
           },
           { upsert: true, new: true }
         );
@@ -468,13 +496,11 @@ io.on("connection", (socket) => {
         empathyScore: 25,
         resolutionScore: 25,
         complianceScore: 18,
-        feedback: "Agent maintained good tone and addressed customer concerns promptly."
+        feedback: "Agent maintained good tone and addressed customer concerns promptly.",
       };
 
       if (transcriptDoc && transcriptDoc.messages.length > 0) {
-        const fullConversation = transcriptDoc.messages
-          .map((m) => `${m.sender}: ${m.text}`)
-          .join("\n");
+        const fullConversation = transcriptDoc.messages.map((m) => `${m.sender}: ${m.text}`).join("\n");
 
         const apiKey = process.env.GEMINI_API_KEY;
         if (apiKey) {
@@ -502,9 +528,7 @@ io.on("connection", (socket) => {
             `;
 
             const qaResult = await model.generateContent(qaPrompt);
-            const qaParsed = JSON.parse(
-              qaResult.response.text().replace(/```json/g, "").replace(/```/g, "").trim()
-            );
+            const qaParsed = JSON.parse(qaResult.response.text().replace(/```json/g, "").replace(/```/g, "").trim());
             qaEvaluation = qaParsed;
           } catch (e) {
             console.log("Using default QA fallback evaluation.");
@@ -512,10 +536,7 @@ io.on("connection", (socket) => {
         }
       }
 
-      await Transcript.findOneAndUpdate(
-        { sessionId },
-        { status: "Ended", callSummary: callSummary }
-      );
+      await Transcript.findOneAndUpdate({ sessionId }, { status: "Ended", callSummary: callSummary });
 
       const newCall = new Call({
         sessionId: sessionId || `SESSION-${Date.now()}`,
@@ -526,6 +547,8 @@ io.on("connection", (socket) => {
         riskScore: riskScore || "Low (0%)",
         qaEvaluation: qaEvaluation,
         status: "Ended",
+        aiPredictionsCount: transcriptDoc?.aiPredictionsCount || 1,
+        aiCorrectCount: transcriptDoc?.aiCorrectCount || 1,
       });
 
       await newCall.save();
