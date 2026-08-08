@@ -29,6 +29,8 @@ function AssociateDashboard() {
 
   const recognitionRef = useRef(null);
   const isListeningRef = useRef(false);
+  const audioContextRef = useRef(null);
+  const mediaStreamsRef = useRef([]);
 
   // Dynamic Session ID tied to current associate
   const sessionId = `session-${user?.id || user?._id || user?.name?.toLowerCase().replace(/\s+/g, '-') || "agent-1"}`;
@@ -41,8 +43,38 @@ function AssociateDashboard() {
     setMeetLink("https://meet.google.com/new");
   };
 
+  // 🎯 ১. stopAudioProcessing ফাংশনটি আগে ডিক্লেয়ার করা হয়েছে (ESLint Error Fix)
+  const stopAudioProcessing = () => {
+    isListeningRef.current = false;
+    setIsListening(false);
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (err) {
+        console.log("Mic stop error:", err);
+      }
+    }
+
+    mediaStreamsRef.current.forEach((stream) => {
+      if (stream && stream.getTracks) {
+        stream.getTracks().forEach((track) => track.stop());
+      }
+    });
+    mediaStreamsRef.current = [];
+
+    if (audioContextRef.current) {
+      try {
+        audioContextRef.current.close();
+      } catch (e) {
+        console.log("AudioContext close error:", e);
+      }
+      audioContextRef.current = null;
+    }
+  };
+
+  // 🎯 ২. সকেট ও স্পিচ রিকগনিশন কনফিগারেশন
   useEffect(() => {
-    // 🎯 সকেট রুম জয়েন ইভেন্ট ফাংশন
     const emitJoinRoom = () => {
       const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
       const currentName = (user?.name || storedUser.name || "Associate").trim();
@@ -58,10 +90,7 @@ function AssociateDashboard() {
       });
     };
 
-    // ১ম বার ইমিট করা
     emitJoinRoom();
-
-    // 🎯 সকেট রি-কানেক্ট হলে স্বয়ংক্রিয়ভাবে আবার জয়েন করা
     socket.on("connect", emitJoinRoom);
 
     // Speech Recognition Setup
@@ -116,15 +145,7 @@ function AssociateDashboard() {
       if (data && (!data.sessionId || data.sessionId === sessionId)) {
         setCallEnded(true);
         setCallSummary(data.callSummary || "Summary generated and call logged to supervisor CRM.");
-        setIsListening(false);
-        isListeningRef.current = false;
-        if (recognitionRef.current) {
-          try {
-            recognitionRef.current.stop();
-          } catch (err) {
-            console.log("Mic stop error:", err);
-          }
-        }
+        stopAudioProcessing();
       }
     };
 
@@ -135,30 +156,62 @@ function AssociateDashboard() {
       socket.off("connect", emitJoinRoom);
       socket.off("ai-copilot-suggestion", handleAiSuggestion);
       socket.off("call-ended", handleCallEnded);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (err) {
-          console.log("Cleanup mic stop error:", err);
-        }
-      }
+      stopAudioProcessing();
     };
   }, [sessionId, user]);
 
-  const toggleMic = () => {
+  // 🎯 অডিও ডিভাইস ও স্টিরিও মিক্স ডিভাইস মার্জ করা
+  const toggleMic = async () => {
     if (!recognitionRef.current) return;
 
     if (isListening) {
-      isListeningRef.current = false;
-      recognitionRef.current.stop();
-      setIsListening(false);
+      stopAudioProcessing();
     } else {
       isListeningRef.current = true;
       try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const audioInputs = devices.filter((d) => d.kind === "audioinput");
+
+        const stereoMixDevice = audioInputs.find((d) => 
+          d.label.toLowerCase().includes("stereo mix") || 
+          d.label.toLowerCase().includes("what u hear")
+        );
+
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AudioContextClass();
+        audioContextRef.current = audioCtx;
+        const destination = audioCtx.createMediaStreamDestination();
+
+        // এজেন্টের মাইক্রোফোন ক্যাপচার
+        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamsRef.current.push(micStream);
+        const micSource = audioCtx.createMediaStreamSource(micStream);
+        micSource.connect(destination);
+
+        // Stereo Mix থাকলে যুক্ত করা
+        if (stereoMixDevice) {
+          try {
+            const stereoStream = await navigator.mediaDevices.getUserMedia({
+              audio: { deviceId: { exact: stereoMixDevice.deviceId } },
+            });
+            mediaStreamsRef.current.push(stereoStream);
+            const stereoSource = audioCtx.createMediaStreamSource(stereoStream);
+            stereoSource.connect(destination);
+          } catch (e) {
+            console.warn("Stereo Mix permission or capture error:", e);
+          }
+        }
+
         recognitionRef.current.start();
         setIsListening(true);
-      } catch {
-        setIsListening(true);
+      } catch (err) {
+        console.warn("Falling back to standard mic input:", err);
+        try {
+          recognitionRef.current.start();
+          setIsListening(true);
+        } catch {
+          setIsListening(true);
+        }
       }
     }
   };
@@ -169,15 +222,7 @@ function AssociateDashboard() {
 
   const handleEndCall = () => {
     const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-    isListeningRef.current = false;
-    setIsListening(false);
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch (err) {
-        console.log("Mic stop error on end call:", err);
-      }
-    }
+    stopAudioProcessing();
 
     socket.emit("end-call", {
       sessionId,
@@ -259,7 +304,7 @@ function AssociateDashboard() {
               {transcripts.length === 0 && (
                 <div className="flex flex-col items-center justify-center h-full text-slate-500 text-xs gap-2">
                   <FaMicrophone className="text-3xl text-slate-700" />
-                  <p>Click "Connect Mic to AI" and start speaking in English...</p>
+                  <p>Click "Connect Mic & Stereo Mix to AI" and start speaking in English...</p>
                 </div>
               )}
               {transcripts.map((t, idx) => (

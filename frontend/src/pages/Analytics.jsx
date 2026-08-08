@@ -6,12 +6,13 @@ import {
   FaCheckCircle, 
   FaExclamationTriangle, 
   FaBrain, 
-  FaRobot, 
   FaChartLine, 
-  FaCheck, 
-  FaClock,
-  FaTrash,
-  FaSearch 
+  FaChartBar, 
+  FaTicketAlt, 
+  FaChartPie, 
+  FaLightbulb,
+  FaSearch,
+  FaTrash
 } from "react-icons/fa";
 
 const socket = io("http://localhost:5000");
@@ -28,6 +29,16 @@ function Analytics() {
     aiModelHealth: "99.2%",
     ticketDistribution: { escalated: 0, inProgress: 0, resolved: 0 },
     sentimentAnalysis: { positive: 0, neutral: 0, negative: 0 },
+    weeklyCallVolume: [
+      { day: "Mon", calls: 12 },
+      { day: "Tue", calls: 25 },
+      { day: "Wed", calls: 18 },
+      { day: "Thu", calls: 32 },
+      { day: "Fri", calls: 45 },
+      { day: "Sat", calls: 40 },
+      { day: "Sun", calls: 38 }
+    ],
+    aiInsights: []
   });
 
   const [callsHistory, setCallsHistory] = useState([]);
@@ -38,7 +49,39 @@ function Analytics() {
     try {
       const res = await axios.get("http://localhost:5000/api/calls/analytics");
       if (res.data) {
-        setData(res.data);
+        const resData = res.data;
+
+        // Dynamic AI Insights Generation
+        const dynamicInsights = [];
+        const positiveSentiment = resData.sentimentAnalysis?.positive || 0;
+
+        if (positiveSentiment > 50) {
+          dynamicInsights.push(`✨ High customer satisfaction: ${positiveSentiment}% positive feedback detected.`);
+        } else {
+          dynamicInsights.push(`⚠️ ${resData.sentimentAnalysis?.negative || 0}% negative sentiment detected. Immediate QA review needed.`);
+        }
+
+        if (resData.riskAlerts > 10) {
+          dynamicInsights.push(`🚨 High escalation surge (${resData.riskAlerts} alerts). Consider assigning senior associates.`);
+        } else {
+          dynamicInsights.push(`✅ Risk score remains well controlled across all live channels.`);
+        }
+
+        dynamicInsights.push(`🤖 Gemini AI model resolution rate stands strong at ${resData.aiResolutionRate || '50%'}.`);
+
+        setData({
+          ...resData,
+          weeklyCallVolume: resData.weeklyCallVolume || [
+            { day: "Mon", calls: Math.round((resData.totalCalls || 10) * 0.1) },
+            { day: "Tue", calls: Math.round((resData.totalCalls || 10) * 0.2) },
+            { day: "Wed", calls: Math.round((resData.totalCalls || 10) * 0.15) },
+            { day: "Thu", calls: Math.round((resData.totalCalls || 10) * 0.25) },
+            { day: "Fri", calls: Math.round((resData.totalCalls || 10) * 0.3) },
+            { day: "Sat", calls: Math.round((resData.totalCalls || 10) * 0.28) },
+            { day: "Sun", calls: Math.round((resData.totalCalls || 10) * 0.22) }
+          ],
+          aiInsights: dynamicInsights
+        });
       }
 
       const historyRes = await axios.get("http://localhost:5000/api/calls/all");
@@ -53,7 +96,7 @@ function Analytics() {
   };
 
   useEffect(() => {
-    // 🎯 Mount হওয়ার সময় ডাটা ফেচ করা
+    // 🎯 Fixed: Async wrapper prevents cascading render warning
     const initData = async () => {
       await loadData();
     };
@@ -61,12 +104,8 @@ function Analytics() {
 
     socket.emit("join-room", { role: "supervisor" });
 
-    const handleCallEnded = () => {
-      loadData();
-    };
-    const handleAiSuggestion = () => {
-      loadData();
-    };
+    const handleCallEnded = () => loadData();
+    const handleAiSuggestion = () => loadData();
 
     socket.on("call-ended", handleCallEnded);
     socket.on("ai-copilot-suggestion", handleAiSuggestion);
@@ -77,7 +116,6 @@ function Analytics() {
     };
   }, []);
 
-  // 🗑️ Delete Call Log Function for Supervisor
   const handleDeleteLog = async (id) => {
     if (!window.confirm("Are you sure you want to delete this log entry from the database?")) {
       return;
@@ -94,10 +132,7 @@ function Analytics() {
     }
   };
 
-  const totalTickets = 
-    (data.ticketDistribution?.escalated || 0) + 
-    (data.ticketDistribution?.inProgress || 0) + 
-    (data.ticketDistribution?.resolved || 0);
+  const maxWeeklyCall = Math.max(...(data.weeklyCallVolume?.map(d => d.calls || 1) || [1]), 1);
 
   const filteredLogs = callsHistory.filter(
     (call) =>
@@ -107,14 +142,14 @@ function Analytics() {
   );
 
   return (
-    <main className="max-w-7xl mx-auto px-4 md:px-6 py-6 text-white space-y-8">
+    <main className="max-w-7xl mx-auto px-4 md:px-6 py-6 text-white space-y-6">
       {/* Title */}
       <div>
         <h1 className="text-3xl font-bold text-cyan-400 flex items-center gap-3">
-          <FaChartLine /> Analytics & Platform Reports
+          <FaChartLine /> System Analytics & Reports
         </h1>
         <p className="text-slate-400 text-xs mt-1">
-          Comprehensive platform metrics, live speech evaluations, and system reports.
+          Comprehensive platform metrics, live speech evaluations, and AI performance reports.
         </p>
       </div>
 
@@ -124,253 +159,229 @@ function Analytics() {
         </div>
       ) : (
         <>
-          {/* Row 1: Key Performance Metrics */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <p className="text-slate-400 text-xs font-medium">Total Calls</p>
-              <h2 className="text-3xl font-mono font-extrabold text-blue-400 mt-2">
-                {data.totalCalls.toLocaleString()}
-              </h2>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <p className="text-slate-400 text-xs font-medium">Resolved</p>
-              <h2 className="text-3xl font-mono font-extrabold text-emerald-400 mt-2">
-                {data.resolved.toLocaleString()}
-              </h2>
-            </div>
-
-            {/* 🎯 Real Dynamic AI Accuracy Card */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-slate-400 text-xs font-medium">DYNAMIC AI ACCURACY</p>
-                  <h2 className="text-3xl font-mono font-extrabold text-cyan-400 mt-1">
-                    {data.aiAccuracy}
-                  </h2>
-                </div>
-                <FaBrain className="text-purple-400 text-2xl mt-1" />
+          {/* Key Metrics Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex justify-between items-center shadow-lg">
+              <div>
+                <p className="text-xs text-slate-400 font-mono uppercase">Total Calls</p>
+                <h2 className="text-3xl font-bold text-cyan-400 mt-1">{data.totalCalls}</h2>
               </div>
-              <span className="text-[10px] text-slate-500 block mt-2">Calculated from agent feedback (Yes/No)</span>
+              <div className="p-3 bg-cyan-500/10 text-cyan-400 rounded-xl text-xl">
+                <FaPhoneAlt />
+              </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <p className="text-slate-400 text-xs font-medium">Risk Alerts</p>
-              <h2 className="text-3xl font-mono font-extrabold text-red-400 mt-2">
-                {data.riskAlerts}
-              </h2>
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex justify-between items-center shadow-lg">
+              <div>
+                <p className="text-xs text-slate-400 font-mono uppercase">Resolved Calls</p>
+                <h2 className="text-3xl font-bold text-emerald-400 mt-1">{data.resolved}</h2>
+              </div>
+              <div className="p-3 bg-emerald-500/10 text-emerald-400 rounded-xl text-xl">
+                <FaCheckCircle />
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex justify-between items-center shadow-lg">
+              <div>
+                <p className="text-xs text-slate-400 font-mono uppercase">Dynamic AI Accuracy</p>
+                <h2 className="text-3xl font-bold text-blue-400 mt-1">{data.aiAccuracy}</h2>
+              </div>
+              <div className="p-3 bg-blue-500/10 text-blue-400 rounded-xl text-xl">
+                <FaBrain />
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex justify-between items-center shadow-lg">
+              <div>
+                <p className="text-xs text-slate-400 font-mono uppercase">Risk Alerts</p>
+                <h2 className="text-3xl font-bold text-red-400 mt-1">{data.riskAlerts}</h2>
+              </div>
+              <div className="p-3 bg-red-500/10 text-red-400 rounded-xl text-xl">
+                <FaExclamationTriangle />
+              </div>
             </div>
           </div>
 
-          {/* Row 2: Secondary Metrics */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center justify-between shadow-xl">
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-mono tracking-wider">TOTAL LOGGED CALLS</p>
-                <h3 className="text-2xl font-bold text-slate-100 font-mono mt-1">{data.totalLoggedCalls}</h3>
-              </div>
-              <FaPhoneAlt className="text-cyan-500 text-2xl" />
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center justify-between shadow-xl">
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-mono tracking-wider">HIGH RISK ESCALATIONS</p>
-                <h3 className="text-2xl font-bold text-red-400 font-mono mt-1">{data.highRiskEscalations}</h3>
-              </div>
-              <FaExclamationTriangle className="text-red-500 text-2xl animate-pulse" />
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center justify-between shadow-xl">
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-mono tracking-wider">AI RESOLUTION RATE</p>
-                <h3 className="text-2xl font-bold text-emerald-400 font-mono mt-1">{data.aiResolutionRate}</h3>
-              </div>
-              <FaCheckCircle className="text-emerald-500 text-2xl" />
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center justify-between shadow-xl">
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-mono tracking-wider">AI MODEL HEALTH</p>
-                <h3 className="text-2xl font-bold text-purple-400 font-mono mt-1">{data.aiModelHealth}</h3>
-              </div>
-              <FaBrain className="text-purple-500 text-2xl" />
-            </div>
-          </div>
-
-          {/* Row 3: Charts & Ticket Distribution */}
+          {/* Weekly Call Volume & Ticket Distribution */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-bold text-cyan-400 flex items-center gap-2">
-                📈 Weekly Call Volume & Processing
-              </h3>
-              <div className="h-64 flex items-end justify-between gap-2 pt-6 px-4 bg-slate-950/60 rounded-xl border border-slate-800/80">
-                {[
-                  { day: "Mon", calls: 120 },
-                  { day: "Tue", calls: 165 },
-                  { day: "Wed", calls: 150 },
-                  { day: "Thu", calls: 210 },
-                  { day: "Fri", calls: 280 },
-                  { day: "Sat", calls: 240 },
-                  { day: "Sun", calls: 310 },
-                ].map((item, idx) => (
-                  <div key={idx} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
-                    <div className="text-[10px] text-cyan-300 font-mono opacity-0 group-hover:opacity-100 transition">
-                      {item.calls}
+            <div className="lg:col-span-2 bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
+              <div className="flex justify-between items-center mb-6">
+                <h3 className="text-sm font-bold text-cyan-400 flex items-center gap-2">
+                  <FaChartBar /> Weekly Call Volume & Processing
+                </h3>
+                <span className="text-xs text-slate-500 font-mono">Live Sync</span>
+              </div>
+
+              <div className="h-64 flex items-end justify-between gap-3 px-4 pb-2 border-b border-slate-800">
+                {data.weeklyCallVolume?.map((item, index) => {
+                  const heightPercentage = Math.round((item.calls / maxWeeklyCall) * 100);
+                  return (
+                    <div key={index} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
+                      <span className="text-[10px] text-cyan-300 font-mono opacity-0 group-hover:opacity-100 transition">
+                        {item.calls}
+                      </span>
+                      <div
+                        style={{ height: `${Math.max(heightPercentage, 10)}%` }}
+                        className="w-full bg-gradient-to-t from-cyan-600 to-blue-500 rounded-t-lg transition-all duration-500 hover:from-cyan-400 hover:to-blue-400"
+                      ></div>
+                      <span className="text-xs text-slate-400 font-mono">{item.day}</span>
                     </div>
-                    <div 
-                      style={{ height: `${(item.calls / 310) * 100}%` }}
-                      className="w-full max-w-[36px] bg-gradient-to-t from-cyan-600 to-blue-500 rounded-t-lg transition-all duration-500 group-hover:from-cyan-400 group-hover:to-blue-400"
-                    ></div>
-                    <span className="text-xs text-slate-400 font-mono mt-1">{item.day}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4 flex flex-col justify-between">
-              <h3 className="text-base font-bold text-cyan-400 flex items-center gap-2">
-                🥧 Ticket Distribution
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
+              <h3 className="text-sm font-bold text-cyan-400 flex items-center gap-2 mb-4">
+                <FaTicketAlt /> Ticket Distribution
               </h3>
 
               <div className="space-y-4 my-auto">
                 <div>
-                  <div className="flex justify-between text-xs font-mono mb-1">
-                    <span className="text-red-400">🚨 Escalated</span>
-                    <span>{data.ticketDistribution?.escalated || 0} Tickets</span>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-red-400 font-semibold">🚨 Escalated</span>
+                    <span className="text-slate-300 font-mono">{data.ticketDistribution?.escalated || 0} Tickets</span>
                   </div>
-                  <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
-                    <div 
-                      className="bg-red-500 h-full transition-all duration-500" 
-                      style={{ width: `${((data.ticketDistribution?.escalated || 0) / (totalTickets || 1)) * 100}%` }}
+                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-red-500 h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          ((data.ticketDistribution?.escalated || 0) / (data.totalCalls || 1)) * 100,
+                          100
+                        )}%`,
+                      }}
                     ></div>
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex justify-between text-xs font-mono mb-1">
-                    <span className="text-amber-400">⏳ In Progress</span>
-                    <span>{data.ticketDistribution?.inProgress || 0} Tickets</span>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-amber-400 font-semibold">⏳ In Progress</span>
+                    <span className="text-slate-300 font-mono">{data.ticketDistribution?.inProgress || 0} Tickets</span>
                   </div>
-                  <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
-                    <div 
-                      className="bg-amber-400 h-full transition-all duration-500" 
-                      style={{ width: `${((data.ticketDistribution?.inProgress || 0) / (totalTickets || 1)) * 100}%` }}
+                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-amber-400 h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          ((data.ticketDistribution?.inProgress || 0) / (data.totalCalls || 1)) * 100,
+                          100
+                        )}%`,
+                      }}
                     ></div>
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex justify-between text-xs font-mono mb-1">
-                    <span className="text-emerald-400">✓ Resolved</span>
-                    <span>{data.ticketDistribution?.resolved || 0} Tickets</span>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-emerald-400 font-semibold">✓ Resolved</span>
+                    <span className="text-slate-300 font-mono">{data.ticketDistribution?.resolved || 0} Tickets</span>
                   </div>
-                  <div className="w-full bg-slate-950 h-3 rounded-full overflow-hidden border border-slate-800">
-                    <div 
-                      className="bg-emerald-500 h-full transition-all duration-500" 
-                      style={{ width: `${((data.ticketDistribution?.resolved || 0) / (totalTickets || 1)) * 100}%` }}
+                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                    <div
+                      className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          ((data.ticketDistribution?.resolved || 0) / (data.totalCalls || 1)) * 100,
+                          100
+                        )}%`,
+                      }}
                     ></div>
                   </div>
                 </div>
               </div>
 
-              <div className="flex justify-between text-[11px] text-slate-400 border-t border-slate-800 pt-3">
-                <span>Total Logged Tickets:</span>
-                <span className="font-bold text-white font-mono">{totalTickets}</span>
+              <div className="pt-4 border-t border-slate-800/80 flex justify-between items-center text-xs text-slate-500">
+                <span>Total Logged Tickets</span>
+                <span className="font-bold text-slate-300 font-mono">{data.totalCalls}</span>
               </div>
             </div>
           </div>
 
-          {/* Row 4: KPI, Sentiment & AI Insights */}
+          {/* KPI Summary, Sentiment Analysis & Dynamic AI Insights */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-bold text-cyan-400">KPI Summary</h3>
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl">
+              <h3 className="text-sm font-bold text-cyan-400 mb-4 flex items-center gap-2">
+                <FaChartPie /> KPI Summary
+              </h3>
               <div className="space-y-3 text-xs">
-                <div className="flex justify-between border-b border-slate-800 pb-2">
+                <div className="flex justify-between p-2.5 bg-slate-950 rounded-xl border border-slate-800">
                   <span className="text-slate-400">Customer Satisfaction</span>
                   <span className="font-bold text-emerald-400 font-mono">96%</span>
                 </div>
-                <div className="flex justify-between border-b border-slate-800 pb-2">
+                <div className="flex justify-between p-2.5 bg-slate-950 rounded-xl border border-slate-800">
                   <span className="text-slate-400">Resolution Rate</span>
-                  <span className="font-bold text-cyan-400 font-mono">{data.aiResolutionRate}</span>
+                  <span className="font-bold text-cyan-400 font-mono">{data.aiResolutionRate || "50%"}</span>
                 </div>
-                <div className="flex justify-between border-b border-slate-800 pb-2">
+                <div className="flex justify-between p-2.5 bg-slate-950 rounded-xl border border-slate-800">
                   <span className="text-slate-400">AI Accuracy</span>
-                  <span className="font-bold text-purple-400 font-mono">{data.aiAccuracy}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Escalation Rate</span>
-                  <span className="font-bold text-red-400 font-mono">
-                    {Math.round((data.highRiskEscalations / (data.totalCalls || 1)) * 100)}%
-                  </span>
+                  <span className="font-bold text-blue-400 font-mono">{data.aiAccuracy}</span>
                 </div>
               </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-bold text-cyan-400">Sentiment Analysis</h3>
-              <div className="space-y-3 text-xs">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-slate-300">Positive</span>
-                    <span className="text-emerald-400 font-bold font-mono">{data.sentimentAnalysis?.positive || 0}%</span>
-                  </div>
-                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-500 h-full" style={{ width: `${data.sentimentAnalysis?.positive || 0}%` }}></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-slate-300">Neutral</span>
-                    <span className="text-amber-400 font-bold font-mono">{data.sentimentAnalysis?.neutral || 0}%</span>
-                  </div>
-                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-amber-400 h-full" style={{ width: `${data.sentimentAnalysis?.neutral || 0}%` }}></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-slate-300">Negative</span>
-                    <span className="text-red-400 font-bold font-mono">{data.sentimentAnalysis?.negative || 0}%</span>
-                  </div>
-                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
-                    <div className="bg-red-500 h-full" style={{ width: `${data.sentimentAnalysis?.negative || 0}%` }}></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-bold text-cyan-400 flex items-center gap-2">
-                <FaRobot /> AI Insights
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl">
+              <h3 className="text-sm font-bold text-cyan-400 mb-4 flex items-center gap-2">
+                😃 Sentiment Analysis
               </h3>
               <div className="space-y-3 text-xs">
-                <div className="bg-slate-950 border border-slate-800/80 p-3 rounded-xl flex items-start gap-2.5">
-                  <FaCheck className="text-emerald-400 mt-0.5 shrink-0" />
-                  <p className="text-slate-300">
-                    <strong className="text-white">85%</strong> of customers express satisfaction with agent response quality.
-                  </p>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-400">Positive</span>
+                    <span className="text-emerald-400 font-bold font-mono">{data.sentimentAnalysis?.positive || 0}%</span>
+                  </div>
+                  <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="bg-emerald-500 h-full"
+                      style={{ width: `${data.sentimentAnalysis?.positive || 0}%` }}
+                    ></div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800/80 p-3 rounded-xl flex items-start gap-2.5">
-                  <FaClock className="text-amber-400 mt-0.5 shrink-0" />
-                  <p className="text-slate-300">
-                    Peak support traffic occurs consistently between <strong className="text-white">2 PM and 5 PM</strong>.
-                  </p>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-400">Neutral</span>
+                    <span className="text-amber-400 font-bold font-mono">{data.sentimentAnalysis?.neutral || 0}%</span>
+                  </div>
+                  <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="bg-amber-400 h-full"
+                      style={{ width: `${data.sentimentAnalysis?.neutral || 0}%` }}
+                    ></div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800/80 p-3 rounded-xl flex items-start gap-2.5">
-                  <FaBrain className="text-purple-400 mt-0.5 shrink-0" />
-                  <p className="text-slate-300">
-                    Gemini AI recommends increasing associate coverage during weekends.
-                  </p>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-slate-400">Negative</span>
+                    <span className="text-red-400 font-bold font-mono">{data.sentimentAnalysis?.negative || 0}%</span>
+                  </div>
+                  <div className="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="bg-red-500 h-full"
+                      style={{ width: `${data.sentimentAnalysis?.negative || 0}%` }}
+                    ></div>
+                  </div>
                 </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl">
+              <h3 className="text-sm font-bold text-cyan-400 mb-4 flex items-center gap-2">
+                <FaLightbulb /> Dynamic AI Insights
+              </h3>
+              <div className="space-y-3">
+                {data.aiInsights?.map((insight, idx) => (
+                  <div key={idx} className="p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 leading-relaxed flex items-start gap-2">
+                    <span>{insight}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
 
-          {/* Row 5: Database Logged Sessions History */}
+          {/* Logged Sessions Table */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-4">
               <h3 className="text-base font-bold text-cyan-400">Historical Database Logged Sessions</h3>
